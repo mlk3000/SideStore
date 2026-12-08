@@ -100,10 +100,8 @@ extension RefreshAllAppsIntent
 }
 
 @available(iOS 17.0, tvOS 17.0, *)
-struct RefreshAllAppsIntent: AppIntent, CustomIntentMigratedAppIntent, PredictableIntent, ProgressReportingIntent, ForegroundContinuableIntent
+struct RefreshAllAppsIntent: AppIntent, PredictableIntent, ProgressReportingIntent, ForegroundContinuableIntent
 {
-    static let intentClassName = "RefreshAllIntent"
-    
     static var title: LocalizedStringResource = "Refresh All Apps"
     static var description = IntentDescription("Refreshes your sideloaded apps to prevent them from expiring.")
     
