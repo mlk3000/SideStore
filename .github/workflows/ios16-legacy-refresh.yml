@@ -1,0 +1,72 @@
+name: iOS 16 legacy refresh experiment
+
+on:
+  push:
+    branches: [test/ios16-legacy-refresh]
+    paths:
+      - '.github/workflows/ios16-legacy-refresh.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [A-migration-only, B-migration-plus-siri]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - run: brew install ldid xcbeautify
+      - uses: maxim-lobanov/setup-xcode@v1.6.0
+        with:
+          xcode-version: latest-stable
+      - name: Apply experimental signing configuration
+        if: matrix.variant == 'B-migration-plus-siri'
+        run: |
+          python3 - <<'PY'
+          import plistlib
+          from pathlib import Path
+          for name in ['AltStore/AltStore.entitlements', 'AltStore/AltStoreFree.entitlements']:
+              path = Path(name)
+              data = plistlib.loads(path.read_bytes())
+              data['com.apple.developer.siri'] = True
+              path.write_bytes(plistlib.dumps(data, sort_keys=False))
+          PY
+      - name: Set build version
+        run: |
+          MARKETING_VERSION=$(python3 scripts/ci/workflow.py get-marketing-version)
+          SHORT_COMMIT=$(python3 scripts/ci/workflow.py commit-id)
+          NORMALIZED_VERSION=$(python3 scripts/ci/workflow.py compute-normalized "$MARKETING_VERSION" "${{ github.run_number }}" "$SHORT_COMMIT")
+          python3 scripts/ci/workflow.py set-marketing-version "$NORMALIZED_VERSION"
+      - name: Build IPA
+        run: |
+          mkdir -p build/logs
+          set -o pipefail
+          NSUnbufferedIO=YES make -B build 2>&1 | tee build/logs/build.log | xcbeautify --renderer github-actions
+          make fakesign
+          make ipa
+          mv SideStore.ipa "SideStore-${{ matrix.variant }}.ipa"
+      - name: Record final entitlements and intent metadata
+        run: |
+          APP=SideStore.xcarchive/Products/Applications/SideStore.app
+          ldid -e "$APP/SideStore" > build/logs/final-entitlements.plist
+          find "$APP" -iname '*intent*' -print > build/logs/intent-files.txt
+          /usr/libexec/PlistBuddy -c 'Print :INIntentsSupported' "$APP/Info.plist" > build/logs/supported-intents.txt
+          shasum -a 256 "SideStore-${{ matrix.variant }}.ipa" > build/logs/sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SideStore-${{ matrix.variant }}
+          path: SideStore-${{ matrix.variant }}.ipa
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: diagnostics-${{ matrix.variant }}
+          path: build/logs/
